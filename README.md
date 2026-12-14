@@ -1,6 +1,6 @@
 # Job Application Tracker
 
-A full-stack MERN app for tracking job applications through Applied, Interview, Offer and Rejected stages — with its own account system, so each user only sees their own list.
+A full-stack MERN app for tracking job applications through Applied, Interview, Offer and Rejected stages — with its own account system, so each user only sees their own list .
 
 **Live demo:** https://job-tracker-zeta-lac.vercel.app/
 
