@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /automation
+Disallow: /vault
+Disallow: /notifications
+
+Sitemap: https://rolerush.vercel.app/sitemap.xml
