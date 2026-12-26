@@ -1,5 +1,5 @@
 const express = require('express');
-const zlib = require('zlib');
+const compression = require('compression');
 const cors = require('cors');
 const helmet = require('helmet');
 const mongoSanitize = require('express-mongo-sanitize');
@@ -12,27 +12,6 @@ const notificationRoutes = require('./routes/notificationRoutes');
 const profileRoutes = require('./routes/profileRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 
-function gzipJsonMiddleware(req, res, next) {
-  const accept = String(req.headers['accept-encoding'] || '');
-  if (!accept.includes('gzip')) return next();
-  const origJson = res.json.bind(res);
-  res.json = (payload) => {
-    if (res.headersSent) return origJson(payload);
-    const raw = JSON.stringify(payload);
-    if (Buffer.byteLength(raw) < 1024) return origJson(payload);
-    zlib.gzip(raw, (err, compressed) => {
-      if (err || res.headersSent) return origJson(payload);
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader('Content-Encoding', 'gzip');
-      res.setHeader('Vary', 'Accept-Encoding');
-      res.removeHeader('Content-Length');
-      return res.send(compressed);
-    });
-    return res;
-  };
-  return next();
-}
-
 function createApp() {
   const app = express();
 
@@ -41,7 +20,17 @@ function createApp() {
     app.set('trust proxy', 1);
   }
   app.use(helmet());
-  app.use(gzipJsonMiddleware);
+  app.use(
+    compression({
+      threshold: 1024,
+      filter: (req, res) => {
+        if (req.path === '/api/notifications/stream') return false;
+        const ct = res.getHeader('Content-Type');
+        if (typeof ct === 'string' && ct.includes('text/event-stream')) return false;
+        return compression.filter(req, res);
+      },
+    })
+  );
 
   app.use(
     cors({

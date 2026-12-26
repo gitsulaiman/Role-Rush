@@ -9,14 +9,66 @@ import { APP_NAME, APP_TAGLINE } from '@/config/brand';
 
 const API = `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/auth`;
 
+const DISPOSABLE_DOMAINS = new Set([
+  'mailinator.com',
+  'tempmail.com',
+  'temp-mail.org',
+  'temp-mail.io',
+  'guerrillamail.com',
+  'guerrillamail.net',
+  'guerrillamail.org',
+  'guerrillamailblock.com',
+  'yopmail.com',
+  'yopmail.fr',
+  '10minutemail.com',
+  '10minutemail.net',
+  'throwawaymail.com',
+  'trashmail.com',
+  'fakeinbox.com',
+  'dispostable.com',
+  'getnada.com',
+  'maildrop.cc',
+  'sharklasers.com',
+  'mohmal.com',
+  'emailondeck.com',
+  'burnermail.io',
+]);
+
+function validateClientEmail(raw, checkDisposable = false) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (/\s/.test(trimmed)) return 'Email cannot contain spaces.';
+  const normalized = trimmed.toLowerCase();
+  const basicRe = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/i;
+  if (normalized.length > 254 || !basicRe.test(normalized)) {
+    return 'Enter a valid email address with a domain (e.g. name@domain.com).';
+  }
+  const domain = normalized.split('@')[1] || '';
+  if (domain.includes('..')) return 'Email domain is invalid.';
+  if (checkDisposable) {
+    for (const d of DISPOSABLE_DOMAINS) {
+      if (domain === d || domain.endsWith(`.${d}`)) {
+        return 'Disposable/temporary emails are not allowed. Use a permanent email.';
+      }
+    }
+  }
+  return '';
+}
+
 export function SignIn({ onAuthed }) {
   const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [form, setForm] = useState({ name: '', email: '', password: '' });
+  const [emailTouched, setEmailTouched] = useState(false);
   const [consentAccepted, setConsentAccepted] = useState(false);
   const [legalTab, setLegalTab] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [passwordFailureKey, setPasswordFailureKey] = useState(0);
+
+  const emailInlineError =
+    emailTouched || form.email.trim().length > 0
+      ? validateClientEmail(form.email, mode === 'register')
+      : '';
 
   const change = (e) => {
     if (error) setError('');
@@ -26,6 +78,16 @@ export function SignIn({ onAuthed }) {
   const submit = async (e) => {
     e.preventDefault();
     setError('');
+    setEmailTouched(true);
+    const trimmedEmail = form.email.trim().toLowerCase();
+    const clientErr =
+      !trimmedEmail
+        ? 'Email address is required.'
+        : validateClientEmail(trimmedEmail, mode === 'register');
+    if (clientErr) {
+      setError(clientErr);
+      return;
+    }
     if (mode === 'register' && !consentAccepted) {
       setError('Please tick the consent checkbox to create your account.');
       return;
@@ -34,8 +96,8 @@ export function SignIn({ onAuthed }) {
     try {
       const payload =
         mode === 'login'
-          ? { email: form.email, password: form.password }
-          : { ...form, consentAccepted: true, consentVersion: 'v1.0' };
+          ? { email: trimmedEmail, password: form.password }
+          : { ...form, email: trimmedEmail, name: form.name.trim(), consentAccepted: true, consentVersion: 'v1.0' };
       const res = await fetch(`${API}/${mode === 'login' ? 'login' : 'register'}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -126,9 +188,18 @@ export function SignIn({ onAuthed }) {
                     placeholder="you@example.com"
                     value={form.email}
                     onChange={change}
+                    onBlur={() => setEmailTouched(true)}
+                    aria-invalid={Boolean(emailInlineError)}
                     required
-                    className="auth-input w-full rounded-xl border border-white/15 bg-white/5 px-3.5 py-2.5 text-white text-sm placeholder-white/35 focus:outline-none focus:border-white transition-colors"
+                    className={`auth-input w-full rounded-xl border bg-white/5 px-3.5 py-2.5 text-white text-sm placeholder-white/35 focus:outline-none transition-colors ${
+                      emailInlineError ? 'border-red-400 focus:border-red-400' : 'border-white/15 focus:border-white'
+                    }`}
                   />
+                  {emailInlineError && (
+                    <span role="alert" className="text-[11px] normal-case tracking-normal text-red-300 mt-0.5">
+                      {emailInlineError}
+                    </span>
+                  )}
                 </label>
 
                 <label className="flex flex-col gap-1.5 text-xs uppercase tracking-wider text-white/60">
@@ -193,7 +264,7 @@ export function SignIn({ onAuthed }) {
 
                 <button
                   type="submit"
-                  disabled={busy}
+                  disabled={busy || Boolean(emailInlineError)}
                   className="mt-2 w-full rounded-full bg-white text-neutral-950 py-2.5 text-sm font-medium hover:bg-white/90 transition-colors disabled:opacity-60"
                 >
                   {busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}

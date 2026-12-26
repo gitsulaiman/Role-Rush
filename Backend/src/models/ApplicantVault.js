@@ -18,8 +18,6 @@ const applicantVaultSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-      unique: true,
-      index: true,
     },
     fullName: { type: String, trim: true, default: '', maxlength: 120 },
     email: { type: String, trim: true, lowercase: true, default: '', maxlength: 254 },
@@ -70,57 +68,72 @@ applicantVaultSchema.methods.getSessionTokens = function getSessionTokens() {
     : this.sessionTokensEncrypted;
 };
 
-/**
- * Safe DTO for the authenticated owner: returns decrypted phone for editing in UI,
- * and a masked/boolean indicator for session tokens so raw cookies aren't leaked casually.
- */
-applicantVaultSchema.methods.toSafeOwnerDTO = function toSafeOwnerDTO() {
+function toSafeOwnerDTO(doc) {
+  if (!doc) return null;
   let phone = '';
   try {
-    phone = this.getPhone();
+    phone = doc.phoneEncrypted
+      ? isEncrypted(doc.phoneEncrypted)
+        ? decryptText(doc.phoneEncrypted)
+        : doc.phoneEncrypted
+      : '';
   } catch {
     phone = '';
   }
 
   let hasSessionTokens = false;
   let sessionTokensMasked = '';
-  if (this.sessionTokensEncrypted) {
+  if (doc.sessionTokensEncrypted) {
     hasSessionTokens = true;
     try {
-      sessionTokensMasked = maskValue(this.getSessionTokens(), 4);
+      const rawTokens = isEncrypted(doc.sessionTokensEncrypted)
+        ? decryptText(doc.sessionTokensEncrypted)
+        : doc.sessionTokensEncrypted;
+      sessionTokensMasked = maskValue(rawTokens, 4);
     } catch {
       sessionTokensMasked = '****';
     }
   }
 
   return {
-    _id: this._id,
-    userId: this.userId,
-    fullName: this.fullName,
-    email: this.email,
+    _id: doc._id,
+    userId: doc.userId,
+    fullName: doc.fullName || '',
+    email: doc.email || '',
     phone,
-    location: this.location,
-    resumeText: this.resumeText,
-    resumeFileUrl: this.resumeFileUrl,
-    portfolioUrl: this.portfolioUrl,
-    linkedinUrl: this.linkedinUrl,
-    githubUrl: this.githubUrl,
-    workAuthorization: this.workAuthorization,
-    yearsOfExperience: this.yearsOfExperience,
-    skills: this.skills || [],
-    education: this.education || '',
-    projectsOrExperience: this.projectsOrExperience || '',
-    screeningAnswers: this.screeningAnswers,
+    location: doc.location || '',
+    resumeText: doc.resumeText || '',
+    resumeFileUrl: doc.resumeFileUrl || '',
+    portfolioUrl: doc.portfolioUrl || '',
+    linkedinUrl: doc.linkedinUrl || '',
+    githubUrl: doc.githubUrl || '',
+    workAuthorization: doc.workAuthorization || '',
+    yearsOfExperience: doc.yearsOfExperience ?? 0,
+    skills: doc.skills || [],
+    education: doc.education || '',
+    projectsOrExperience: doc.projectsOrExperience || '',
+    screeningAnswers: doc.screeningAnswers || [],
     hasSessionTokens,
     sessionTokensMasked,
-    consentAccepted: Boolean(this.consentAccepted),
-    consentVersion: this.consentVersion || 'v1.0',
-    consentTimestamp: this.consentTimestamp || null,
-    updatedAt: this.updatedAt,
+    consentAccepted: Boolean(doc.consentAccepted),
+    consentVersion: doc.consentVersion || 'v1.0',
+    consentTimestamp: doc.consentTimestamp || null,
+    updatedAt: doc.updatedAt,
   };
+}
+
+/**
+ * Safe DTO for the authenticated owner: returns decrypted phone for editing in UI,
+ * and a masked/boolean indicator for session tokens so raw cookies aren't leaked casually.
+ */
+applicantVaultSchema.methods.toSafeOwnerDTO = function toSafeOwnerDTOInstance() {
+  return toSafeOwnerDTO(this);
 };
+
+applicantVaultSchema.index({ userId: 1 }, { unique: true });
 
 const ApplicantVault = mongoose.model('ApplicantVault', applicantVaultSchema);
 
 module.exports = ApplicantVault;
 module.exports.MAX_RESUME_TEXT_CHARS = MAX_RESUME_TEXT_CHARS;
+module.exports.toSafeOwnerDTO = toSafeOwnerDTO;

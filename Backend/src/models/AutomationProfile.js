@@ -20,8 +20,6 @@ const automationProfileSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-      unique: true,
-      index: true,
     },
     enabled: { type: Boolean, default: false },
     targetJobTitles: { type: [String], default: [] },
@@ -62,6 +60,10 @@ const automationProfileSchema = new mongoose.Schema(
   },
   { timestamps: true, strict: true }
 );
+
+automationProfileSchema.index({ userId: 1 }, { unique: true });
+automationProfileSchema.index({ enabled: 1 });
+automationProfileSchema.index({ updatedAt: -1 });
 
 const AutomationProfile = mongoose.model('AutomationProfile', automationProfileSchema);
 

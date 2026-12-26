@@ -38,18 +38,22 @@ export function AdminAnalytics({ token, onAuthError, onNotify, onForbidden }) {
     onForbiddenRef.current = onForbidden;
   }, [onAuthError, onNotify, onForbidden]);
 
-  const fetchStatsPayload = useCallback(async () => {
-    const data = await apiRequest('/api/admin/stats', {
-      token,
-      onAuthError: () => onAuthErrorRef.current?.(),
-    });
-    return data.stats;
-  }, [token]);
+  const fetchStatsPayload = useCallback(
+    async (refresh = false) => {
+      const qs = refresh ? '?refresh=true' : '';
+      const data = await apiRequest(`/api/admin/stats${qs}`, {
+        token,
+        onAuthError: () => onAuthErrorRef.current?.(),
+      });
+      return data.stats;
+    },
+    [token]
+  );
 
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      const nextStats = await fetchStatsPayload();
+      const nextStats = await fetchStatsPayload(true);
       setStats(nextStats);
       setError('');
       onNotifyRef.current?.('success', 'Admin analytics refreshed.');

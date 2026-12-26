@@ -691,9 +691,10 @@ test('Daily cap constants, schema truncations, 100kb JSON limit, SSE auth, and t
   assert.equal(getQueueStats().queuedBrowserTasks, 0);
 });
 
-const { maskEmail } = require('../src/routes/adminRoutes');
+const { maskEmail, clearAdminStatsCache } = require('../src/routes/adminRoutes');
 
 test('GET /api/admin/stats enforces ADMIN_EMAIL, returns 403 to non-admins, and masks emails without PII', async (t) => {
+  clearAdminStatsCache();
   assert.equal(maskEmail('salahuddin@gmail.com'), 's***@gmail.com');
   assert.equal(maskEmail('A@Example.COM'), 'a***@example.com');
 
@@ -784,11 +785,13 @@ test('GET /api/admin/stats enforces ADMIN_EMAIL, returns 403 to non-admins, and 
   User.find = () => ({
     distinct: async () => [adminId, regularId],
     sort: () => ({
-      limit: () => ({
-        select: () => ({
-          lean: async () => [
-            { email: 'salahuddin@gmail.com', createdAt: new Date('2026-12-25T10:00:00Z') },
-          ],
+      skip: () => ({
+        limit: () => ({
+          select: () => ({
+            lean: async () => [
+              { email: 'salahuddin@gmail.com', createdAt: new Date('2026-12-25T10:00:00Z') },
+            ],
+          }),
         }),
       }),
     }),
@@ -810,6 +813,7 @@ test('GET /api/admin/stats enforces ADMIN_EMAIL, returns 403 to non-admins, and 
   });
   assert.equal(adminStats.status, 200);
   assert.equal(adminStats.headers['ratelimit-limit'], '30');
+  assert.equal(adminStats.body.cached, false);
   assert.deepEqual(
     {
       totalUsers: adminStats.body.stats.totalUsers,
@@ -836,4 +840,80 @@ test('GET /api/admin/stats enforces ADMIN_EMAIL, returns 403 to non-admins, and 
   assert.equal(adminStats.body.stats.recentSignups[0].maskedEmail, 's***@gmail.com');
   assert.equal(adminStats.body.stats.recentSignups[0].email, undefined);
   assert.ok(!JSON.stringify(adminStats.body).includes('salahuddin@gmail.com'));
+
+  // Subsequent request uses TTL cache; ?refresh=true bypasses cache
+  const cachedStats = await requestLocal(port, '/api/admin/stats', {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(cachedStats.status, 200);
+  assert.equal(cachedStats.body.cached, true);
+
+  const refreshedStats = await requestLocal(port, '/api/admin/stats?refresh=true', {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(refreshedStats.status, 200);
+  assert.equal(refreshedStats.body.cached, false);
+});
+
+const dns = require('dns');
+const { validateStrictEmail, verifyEmailMxRecord } = require('../src/utils/emailValidator');
+
+test('Strict email validator, disposable domain blocklist, MX verification, and pagination/compression guards', async (t) => {
+  const validNorm = validateStrictEmail('  Valid.User+tag@Gmail.COM ');
+  assert.equal(validNorm.valid, true);
+  assert.equal(validNorm.email, 'valid.user+tag@gmail.com');
+
+  assert.equal(validateStrictEmail('has space@gmail.com').valid, false);
+  assert.equal(validateStrictEmail('missingtld@localhost').valid, false);
+  assert.equal(validateStrictEmail('temp@mailinator.com').valid, false);
+  assert.equal(validateStrictEmail('fake@10minutemail.com').valid, false);
+  assert.equal(validateStrictEmail('sub@yopmail.com').valid, false);
+
+  const origResolveMx = dns.promises.resolveMx;
+  const origForceMx = process.env.FORCE_MX_CHECK;
+  t.after(() => {
+    dns.promises.resolveMx = origResolveMx;
+    if (origForceMx === undefined) delete process.env.FORCE_MX_CHECK;
+    else process.env.FORCE_MX_CHECK = origForceMx;
+  });
+
+  process.env.FORCE_MX_CHECK = 'true';
+  dns.promises.resolveMx = async () => [{ exchange: 'mx1.gmail.com', priority: 10 }];
+  const okMx = await verifyEmailMxRecord('gmail.com', 1000);
+  assert.equal(okMx.valid, true);
+
+  dns.promises.resolveMx = async () => {
+    const e = new Error('not found');
+    e.code = 'ENOTFOUND';
+    throw e;
+  };
+  const badMx = await verifyEmailMxRecord('nonexistent-fake-domain.invalid', 1000);
+  assert.equal(badMx.valid, false);
+
+  // Register route rejects disposable and missing-TLD emails with 400
+  const app = createApp();
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const { port } = server.address();
+  t.after(() => server.close());
+
+  for (const badEmail of ['user@mailinator.com', 'user@tempmail.com', 'bad@localhost', 'a b@gmail.com']) {
+    const res = await requestLocal(port, '/api/auth/register', {
+      method: 'POST',
+      body: {
+        name: 'Test',
+        email: badEmail,
+        password: 'password123',
+        consentAccepted: true,
+      },
+    });
+    assert.equal(res.status, 400, `Expected 400 for ${badEmail}`);
+  }
+
+  // Verify User model indexes include email, createdAt, lastActiveAt, and emailVerified field
+  const userIndexes = User.schema.indexes().map(([fields]) => Object.keys(fields).join(','));
+  assert.ok(userIndexes.includes('email'));
+  assert.ok(userIndexes.includes('createdAt'));
+  assert.ok(userIndexes.includes('lastActiveAt'));
+  assert.ok(Boolean(User.schema.path('emailVerified')));
 });

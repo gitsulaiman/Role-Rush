@@ -16,7 +16,7 @@ const MAX_DESCRIPTION_CHARS = 1500;
 
 const applicationSchema = new mongoose.Schema(
   {
-    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     company: { type: String, required: true, trim: true, maxlength: 200 },
     role: { type: String, required: true, trim: true, maxlength: 200 },
     status: { type: String, enum: STATUSES, default: 'Applied' },
@@ -36,7 +36,7 @@ const applicationSchema = new mongoose.Schema(
     matchScore: { type: Number, min: 0, max: 100, default: null },
     matchReasons: { type: [String], default: [] },
     applicationSource: { type: String, enum: APPLICATION_SOURCES, default: 'manual' },
-    automationStatus: { type: String, enum: AUTOMATION_STATUSES, default: 'none', index: true },
+    automationStatus: { type: String, enum: AUTOMATION_STATUSES, default: 'none' },
     failureReason: { type: String, default: '', maxlength: 1000 },
     appliedViaAutomationAt: { type: Date, default: null },
     dismissedAt: { type: Date, default: null },
@@ -53,7 +53,7 @@ applicationSchema.pre('validate', function truncateDescription() {
   }
 });
 
-// Prevent duplicate external job URLs per user when jobUrl is non-empty
+// Prevent duplicate external job URLs and provider externalIds per user when non-empty
 applicationSchema.index(
   { user: 1, jobUrl: 1 },
   {
@@ -61,6 +61,16 @@ applicationSchema.index(
     partialFilterExpression: { jobUrl: { $type: 'string', $gt: '' } },
   }
 );
+applicationSchema.index(
+  { user: 1, provider: 1, externalId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { externalId: { $type: 'string', $gt: '' } },
+  }
+);
+applicationSchema.index({ user: 1, createdAt: -1 });
+applicationSchema.index({ user: 1, status: 1, createdAt: -1 });
+applicationSchema.index({ user: 1, appliedOn: -1, createdAt: -1 });
 applicationSchema.index({ user: 1, automationStatus: 1, appliedOn: -1 });
 applicationSchema.index({ user: 1, sourcePlatform: 1 });
 

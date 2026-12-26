@@ -5,9 +5,33 @@ const { ENV, validateRequiredEnv } = require('./src/config/env');
 const { createApp } = require('./src/app');
 const { startAutomationScheduler, stopAutomationScheduler } = require('./src/services/scheduler');
 
+const User = require('./src/models/User');
+const Application = require('./src/models/Application');
+const AutomationProfile = require('./src/models/AutomationProfile');
+const ApplicantVault = require('./src/models/ApplicantVault');
+const Notification = require('./src/models/Notification');
+
 async function start() {
   validateRequiredEnv();
-  await mongoose.connect(ENV.MONGO_URI);
+  await mongoose.connect(ENV.MONGO_URI, {
+    maxPoolSize: 10,
+    minPoolSize: 2,
+    serverSelectionTimeoutMS: 5000,
+  });
+
+  // Ensure schema indexes are initialized once at startup and log any index issues once
+  const indexResults = await Promise.allSettled([
+    User.createIndexes(),
+    Application.createIndexes(),
+    AutomationProfile.createIndexes(),
+    ApplicantVault.createIndexes(),
+    Notification.createIndexes(),
+  ]);
+  for (const res of indexResults) {
+    if (res.status === 'rejected') {
+      console.warn('[db] Startup index warning:', res.reason?.message || String(res.reason));
+    }
+  }
 
   const app = createApp();
   const server = app.listen(ENV.PORT, () => {

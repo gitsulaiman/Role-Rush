@@ -10,6 +10,13 @@ const { asyncRoute } = require('../middleware/validate');
 
 const router = express.Router();
 
+const ADMIN_STATS_CACHE_TTL_MS = 45 * 1000;
+let statsCache = new Map();
+
+function clearAdminStatsCache() {
+  statsCache.clear();
+}
+
 function maskEmail(email) {
   const str = String(email || '').trim().toLowerCase();
   const atIdx = str.indexOf('@');
@@ -25,6 +32,18 @@ router.get(
   '/stats',
   adminStatsLimiter,
   asyncRoute(async (req, res) => {
+    const rawLimit = Number.parseInt(String(req.query.limit || '10'), 10);
+    const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(25, rawLimit) : 10;
+    const rawSkip = Number.parseInt(String(req.query.skip || '0'), 10);
+    const skip = Number.isFinite(rawSkip) && rawSkip >= 0 ? rawSkip : 0;
+    const bypassCache = req.query.refresh === 'true';
+
+    const cacheKey = `${limit}:${skip}`;
+    const cached = !bypassCache ? statsCache.get(cacheKey) : null;
+    if (cached && cached.expiresAt > Date.now()) {
+      return res.json({ stats: cached.stats, cached: true });
+    }
+
     const now = new Date();
     const last24h = new Date(now.getTime() - 24 * 60 * 60 * 1000);
     const last7d = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
@@ -49,7 +68,11 @@ router.get(
       User.countDocuments({ createdAt: { $gte: last24h } }),
       User.countDocuments({ createdAt: { $gte: last7d } }),
       User.find({
-        $or: [{ lastLoginAt: { $gte: last7d } }, { updatedAt: { $gte: last7d } }],
+        $or: [
+          { lastActiveAt: { $gte: last7d } },
+          { lastLoginAt: { $gte: last7d } },
+          { updatedAt: { $gte: last7d } },
+        ],
       }).distinct('_id'),
       AutomationProfile.find({ updatedAt: { $gte: last7d } }).distinct('userId'),
       AutomationProfile.find({
@@ -73,7 +96,12 @@ router.get(
         { $match: { 'applicationsToday.dateKey': todayUtcKey } },
         { $group: { _id: null, total: { $sum: '$applicationsToday.count' } } },
       ]),
-      User.find().sort({ createdAt: -1 }).limit(10).select('email createdAt').lean(),
+      User.find()
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .select('email createdAt')
+        .lean(),
     ]);
 
     const activeUserSet = new Set([
@@ -91,22 +119,28 @@ router.get(
       createdAt: u.createdAt,
     }));
 
-    return res.json({
-      stats: {
-        totalUsers,
-        newUsersToday,
-        newUsersLast7Days,
-        activeUsersLast7Days: activeUserSet.size,
-        usersWithResume,
-        totalJobsMatched,
-        totalAutoApplied,
-        dailyQuotaUsedToday,
-        recentSignups,
-        generatedAt: now.toISOString(),
-      },
+    const stats = {
+      totalUsers,
+      newUsersToday,
+      newUsersLast7Days,
+      activeUsersLast7Days: activeUserSet.size,
+      usersWithResume,
+      totalJobsMatched,
+      totalAutoApplied,
+      dailyQuotaUsedToday,
+      recentSignups,
+      generatedAt: now.toISOString(),
+    };
+
+    statsCache.set(cacheKey, {
+      stats,
+      expiresAt: Date.now() + ADMIN_STATS_CACHE_TTL_MS,
     });
+
+    return res.json({ stats, cached: false });
   })
 );
 
 module.exports = router;
 module.exports.maskEmail = maskEmail;
+module.exports.clearAdminStatsCache = clearAdminStatsCache;

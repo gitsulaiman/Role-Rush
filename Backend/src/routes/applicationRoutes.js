@@ -25,9 +25,18 @@ router.get(
     ) {
       filter.automationStatus = req.query.automationStatus;
     }
+    const rawLimit = Number.parseInt(String(req.query.limit || '50'), 10);
+    const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(100, rawLimit) : 50;
+    const rawSkip = Number.parseInt(String(req.query.skip || '0'), 10);
+    const skip = Number.isFinite(rawSkip) && rawSkip >= 0 ? rawSkip : 0;
+
     const apps = await Application.find(filter)
-      .select('-description')
+      .select(
+        '_id company role status appliedOn notes jobUrl externalId provider sourcePlatform applyType coverNote location remote matchScore matchReasons applicationSource automationStatus failureReason appliedViaAutomationAt createdAt updatedAt'
+      )
       .sort({ appliedOn: -1, createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
       .lean();
     return res.json(apps);
   })

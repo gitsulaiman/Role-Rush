@@ -2,6 +2,7 @@ const { z } = require('zod');
 const { STATUSES } = require('../models/Application');
 const { REMOTE_PREFERENCES, AUTO_APPLY_MODES, JOB_PROVIDERS } = require('../models/AutomationProfile');
 const { validateExternalUrl } = require('../utils/urlValidator');
+const { validateStrictEmail, normalizeEmail } = require('../utils/emailValidator');
 
 const safeOptionalUrl = z
   .string()
@@ -36,10 +37,24 @@ const slugArraySchema = z
 const stringTagArray = (maxItems = 30, maxLen = 80) =>
   z.array(z.string().trim().min(1).max(maxLen)).max(maxItems);
 
+const strictEmailSchema = z
+  .string()
+  .max(254)
+  .superRefine((val, ctx) => {
+    const check = validateStrictEmail(val);
+    if (!check.valid) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: check.reason,
+      });
+    }
+  })
+  .transform((val) => normalizeEmail(val));
+
 const registerSchema = z
   .object({
     name: z.string().trim().min(1, 'Name is required.').max(120),
-    email: z.string().trim().email('Valid email is required.').max(254),
+    email: strictEmailSchema,
     password: z.string().min(6, 'Password must be at least 6 characters.').max(128),
     consentAccepted: z
       .boolean()
@@ -51,7 +66,12 @@ const registerSchema = z
   .strict();
 
 const loginSchema = z.object({
-  email: z.string().trim().email('Valid email is required.').max(254),
+  email: z
+    .string()
+    .trim()
+    .email('Valid email is required.')
+    .max(254)
+    .transform((val) => normalizeEmail(val)),
   password: z.string().min(1, 'Password is required.').max(128),
 });
 

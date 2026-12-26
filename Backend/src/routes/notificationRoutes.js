@@ -12,11 +12,19 @@ router.use(requireAuth);
 router.get(
   '/',
   asyncRoute(async (req, res) => {
+    const rawLimit = Number.parseInt(String(req.query.limit || '25'), 10);
+    const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(50, rawLimit) : 25;
+    const rawSkip = Number.parseInt(String(req.query.skip || '0'), 10);
+    const skip = Number.isFinite(rawSkip) && rawSkip >= 0 ? rawSkip : 0;
+
     const [notifications, unreadCount] = await Promise.all([
       Notification.find({ userId: req.user.id })
+        .select('_id type jobId title message actionUrl isRead readAt createdAt')
         .sort({ createdAt: -1 })
-        .limit(50)
-        .populate('jobId', 'company role status automationStatus matchScore jobUrl sourcePlatform'),
+        .skip(skip)
+        .limit(limit)
+        .populate('jobId', 'company role status automationStatus matchScore jobUrl sourcePlatform')
+        .lean(),
       Notification.countDocuments({ userId: req.user.id, isRead: false }),
     ]);
 

@@ -1,6 +1,7 @@
 const express = require('express');
 const AutomationProfile = require('../models/AutomationProfile');
 const ApplicantVault = require('../models/ApplicantVault');
+const { toSafeOwnerDTO } = require('../models/ApplicantVault');
 const { requireAuth } = require('../middleware/auth');
 const { validateBody, asyncRoute } = require('../middleware/validate');
 const { automationTriggerLimiter } = require('../middleware/rateLimiters');
@@ -17,9 +18,10 @@ router.use(requireAuth);
 router.get(
   '/profile',
   asyncRoute(async (req, res) => {
-    let profile = await AutomationProfile.findOne({ userId: req.user.id });
+    let profile = await AutomationProfile.findOne({ userId: req.user.id }).select('-__v').lean();
     if (!profile) {
-      profile = await AutomationProfile.create({ userId: req.user.id });
+      const created = await AutomationProfile.create({ userId: req.user.id });
+      profile = created.toObject();
     }
     const remainingToday = await getRemainingDailyCap(req.user.id, profile);
     return res.json({ profile, remainingToday });
@@ -59,7 +61,7 @@ router.put(
     }
 
     if (req.body.enabled === true || req.body.autoApplyMode === 'full_auto') {
-      const vault = await ApplicantVault.findOne({ userId: req.user.id }).select('consentAccepted');
+      const vault = await ApplicantVault.findOne({ userId: req.user.id }).select('consentAccepted').lean();
       if (!vault?.consentAccepted) {
         return res.status(400).json({
           error: 'Explicit consent in My Job Profile & Resume is required before enabling background search or auto-apply.',
@@ -80,11 +82,12 @@ router.put(
 router.get(
   '/vault',
   asyncRoute(async (req, res) => {
-    let vault = await ApplicantVault.findOne({ userId: req.user.id });
+    let vault = await ApplicantVault.findOne({ userId: req.user.id }).select('-__v').lean();
     if (!vault) {
-      vault = await ApplicantVault.create({ userId: req.user.id });
+      const created = await ApplicantVault.create({ userId: req.user.id });
+      vault = created.toObject();
     }
-    return res.json({ vault: vault.toSafeOwnerDTO() });
+    return res.json({ vault: toSafeOwnerDTO(vault) });
   })
 );
 
@@ -191,7 +194,7 @@ router.post(
   asyncRoute(async (req, res) => {
     const payload = await withUserAutomationLock(req.user.id, async () => {
       const matchResult = await runMatchingForUser(req.user.id);
-      const profile = await AutomationProfile.findOne({ userId: req.user.id });
+      const profile = await AutomationProfile.findOne({ userId: req.user.id }).select('autoApplyMode').lean();
 
       let applyResult = null;
       if (profile && profile.autoApplyMode === 'full_auto' && matchResult.matchedCount > 0) {

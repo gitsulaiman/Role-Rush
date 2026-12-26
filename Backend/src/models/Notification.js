@@ -14,7 +14,6 @@ const notificationSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-      index: true,
     },
     type: {
       type: String,
@@ -29,12 +28,13 @@ const notificationSchema = new mongoose.Schema(
     title: { type: String, required: true, trim: true, maxlength: 200 },
     message: { type: String, required: true, trim: true, maxlength: 1000 },
     actionUrl: { type: String, trim: true, default: '', maxlength: 1000 },
-    isRead: { type: Boolean, default: false, index: true },
+    isRead: { type: Boolean, default: false },
     readAt: { type: Date, default: null },
   },
   { timestamps: true, strict: true }
 );
 
+notificationSchema.index({ userId: 1, createdAt: -1 });
 notificationSchema.index({ userId: 1, isRead: 1, createdAt: -1 });
 
 // TTL index: auto-clean all notifications 30 days (2592000s) after creation
