@@ -1,65 +1,7 @@
-const nodemailer = require('nodemailer');
 const Notification = require('../models/Notification');
 const { MAX_NOTIFICATIONS_PER_USER } = require('../models/Notification');
-const { ENV } = require('../config/env');
 const { emitNotification } = require('./notificationEvents');
-
-let cachedTransporter = null;
-
-function getMailTransporter() {
-  if (cachedTransporter) return cachedTransporter;
-  if (!ENV.SMTP_HOST || !ENV.SMTP_USER || !ENV.SMTP_PASS) {
-    return null;
-  }
-  cachedTransporter = nodemailer.createTransport({
-    host: ENV.SMTP_HOST,
-    port: ENV.SMTP_PORT,
-    secure: ENV.SMTP_PORT === 465,
-    auth: {
-      user: ENV.SMTP_USER,
-      pass: ENV.SMTP_PASS,
-    },
-  });
-  return cachedTransporter;
-}
-
-async function sendExternalEmail({ to, subject, text }) {
-  if (!to) return { sent: false, reason: 'no_recipient' };
-
-  if (ENV.RESEND_API_KEY) {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${ENV.RESEND_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: ENV.MAIL_FROM,
-        to: [to],
-        subject,
-        text,
-      }),
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) {
-      throw new Error(`Email provider rejected request (${res.status}).`);
-    }
-    return { sent: true, provider: 'resend' };
-  }
-
-  const transporter = getMailTransporter();
-  if (transporter) {
-    await transporter.sendMail({
-      from: ENV.MAIL_FROM,
-      to,
-      subject,
-      text,
-    });
-    return { sent: true, provider: 'smtp' };
-  }
-
-  return { sent: false, reason: 'email_not_configured' };
-}
+const { sendExternalEmail } = require('./emailService');
 
 function shouldNotifyForType(preferences = {}, type) {
   if (type === 'matched') return preferences.onMatched !== false;

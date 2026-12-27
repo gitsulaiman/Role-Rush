@@ -84,7 +84,7 @@ const PLATFORM_FILTERS = [
   { key: 'DirectAutoApply', label: 'Direct Auto-Apply' },
 ];
 
-export function Tracker({ token, user, onLogout, onAuthError, onAccountDeleted }) {
+export function Tracker({ token, user, onUserUpdated, onLogout, onAuthError, onAccountDeleted }) {
   const [view, setView] = useState(() =>
     typeof window !== 'undefined' && window.location.pathname === '/admin' ? 'admin' : 'board'
   ); // 'board' | 'automation' | 'admin'
@@ -460,6 +460,7 @@ export function Tracker({ token, user, onLogout, onAuthError, onAccountDeleted }
       <DeleteAccountModal
         open={deleteAccountOpen}
         token={token}
+        requiresPassword={user?.hasPassword !== false}
         onClose={() => setDeleteAccountOpen(false)}
         onAuthError={onAuthError}
         onAccountDeleted={onAccountDeleted || onLogout}
@@ -680,6 +681,8 @@ export function Tracker({ token, user, onLogout, onAuthError, onAccountDeleted }
           <Suspense fallback={<p className="text-center text-neutral-400 py-16">Loading settings…</p>}>
             <AutomationSettings
               token={token}
+              user={user}
+              onUserUpdated={onUserUpdated}
               onAuthError={onAuthError}
               onDataUpdated={refreshAll}
               onNotify={showToast}

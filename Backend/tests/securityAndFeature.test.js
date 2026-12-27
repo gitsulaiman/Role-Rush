@@ -520,9 +520,15 @@ test('DELETE /api/auth/account and /api/profile/account enforce rate limit, pass
     User.deleteOne = origDelUser;
   });
 
-  User.findById = () => ({
-    select: async () => ({ _id: userId, password: passwordHash }),
-  });
+  User.findById = () => {
+    const doc = { _id: userId, email: 'deltest@gmail.com', emailVerified: true, password: passwordHash };
+    return {
+      select: () => ({
+        lean: async () => doc,
+        then: (resolve, reject) => Promise.resolve(doc).then(resolve, reject),
+      }),
+    };
+  };
 
   // Wrong password must return 403 and trigger zero deletions
   const wrongPw = await requestLocal(port, '/api/auth/account', {
@@ -738,8 +744,8 @@ test('GET /api/admin/stats enforces ADMIN_EMAIL, returns 403 to non-admins, and 
   User.findById = (id) => {
     const doc =
       String(id) === adminId
-        ? { _id: adminId, name: 'Admin', email: 'AdminOwner@gmail.com', consentAccepted: true }
-        : { _id: regularId, name: 'Regular', email: 'regular@example.com', consentAccepted: true };
+        ? { _id: adminId, name: 'Admin', email: 'AdminOwner@gmail.com', emailVerified: true, consentAccepted: true }
+        : { _id: regularId, name: 'Regular', email: 'regular@example.com', emailVerified: true, consentAccepted: true };
     return {
       select: () => ({
         lean: async () => doc,
@@ -916,4 +922,309 @@ test('Strict email validator, disposable domain blocklist, MX verification, and 
   assert.ok(userIndexes.includes('createdAt'));
   assert.ok(userIndexes.includes('lastActiveAt'));
   assert.ok(Boolean(User.schema.path('emailVerified')));
+});
+
+const { setGoogleTokenVerifierForTest } = require('../src/services/googleAuth');
+const { authLimiter } = require('../src/middleware/rateLimiters');
+
+test('Google OAuth endpoints verify ID tokens, enforce consent, link/verify existing emails, and reject mismatches', async (t) => {
+  await Promise.all([authLimiter.resetKey('127.0.0.1'), authLimiter.resetKey('::ffff:127.0.0.1')]);
+  const app = createApp();
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const { port } = server.address();
+  t.after(() => server.close());
+
+  const origGoogleId = process.env.GOOGLE_CLIENT_ID;
+  const origFindOne = User.findOne;
+  const origFindById = User.findById;
+  const origCreate = User.create;
+  const origUpdateOne = User.updateOne;
+  const origVaultCreate = ApplicantVault.create;
+
+  t.after(() => {
+    setGoogleTokenVerifierForTest(null);
+    if (origGoogleId === undefined) delete process.env.GOOGLE_CLIENT_ID;
+    else process.env.GOOGLE_CLIENT_ID = origGoogleId;
+    User.findOne = origFindOne;
+    User.findById = origFindById;
+    User.create = origCreate;
+    User.updateOne = origUpdateOne;
+    ApplicantVault.create = origVaultCreate;
+  });
+
+  // 1. /api/auth/providers reports configuration cleanly without secrets
+  process.env.GOOGLE_CLIENT_ID = 'test-client-id.apps.googleusercontent.com';
+  const providersRes = await requestLocal(port, '/api/auth/providers');
+  assert.equal(providersRes.status, 200);
+  assert.equal(providersRes.body.googleEnabled, true);
+  assert.equal(providersRes.body.googleClientId, 'test-client-id.apps.googleusercontent.com');
+
+  // 2. Unverified Google email rejected with 403
+  setGoogleTokenVerifierForTest(async () => ({
+    sub: 'google-sub-1',
+    email: 'unverified@gmail.com',
+    email_verified: false,
+    name: 'Test User',
+  }));
+  const unverifiedRes = await requestLocal(port, '/api/auth/google', {
+    method: 'POST',
+    body: { credential: 'fake-google-id-token-123456', consentAccepted: true },
+  });
+  assert.equal(unverifiedRes.status, 403);
+
+  // 3. New user without consentAccepted returns 409 needsConsent
+  setGoogleTokenVerifierForTest(async () => ({
+    sub: 'google-sub-2',
+    email: 'newgoogle@gmail.com',
+    email_verified: true,
+    name: 'New Google User',
+  }));
+  User.findOne = () => ({ select: () => ({ lean: async () => null }) });
+  const noConsent = await requestLocal(port, '/api/auth/google', {
+    method: 'POST',
+    body: { credential: 'fake-google-id-token-123456', consentAccepted: false },
+  });
+  assert.equal(noConsent.status, 409);
+  assert.equal(noConsent.body.needsConsent, true);
+
+  // 4. New Google user with consent creates emailVerified: true & hasPassword: false
+  const newUserId = '507f1f77bcf86cd799439031';
+  User.create = async (doc) => ({ _id: newUserId, ...doc });
+  ApplicantVault.create = async (doc) => doc;
+  const createdRes = await requestLocal(port, '/api/auth/google', {
+    method: 'POST',
+    body: { credential: 'fake-google-id-token-123456', consentAccepted: true },
+  });
+  assert.equal(createdRes.status, 201);
+  assert.equal(createdRes.body.user.emailVerified, true);
+  assert.equal(createdRes.body.user.authProvider, 'google');
+  assert.equal(createdRes.body.user.hasPassword, false);
+
+  // 5. Logged-in unverified user verifying email via /api/auth/verify-google
+  const unauthVerify = await requestLocal(port, '/api/auth/verify-google', {
+    method: 'POST',
+    body: { credential: 'fake-google-id-token-123456' },
+  });
+  assert.equal(unauthVerify.status, 401);
+
+  const localUserId = '507f1f77bcf86cd799439032';
+  const localToken = signToken({ _id: localUserId });
+  User.findById = () => ({
+    select: () => ({
+      lean: async () => ({
+        _id: localUserId,
+        name: 'Local User',
+        email: 'local@gmail.com',
+        password: 'hashed-password',
+        authProvider: 'local',
+        emailVerified: false,
+        consentAccepted: true,
+      }),
+    }),
+  });
+
+  // Mismatched Google email -> 403
+  const mismatch = await requestLocal(port, '/api/auth/verify-google', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${localToken}` },
+    body: { credential: 'fake-google-id-token-123456' },
+  });
+  assert.equal(mismatch.status, 403);
+
+  // Matching Google email -> 200 verified: true
+  setGoogleTokenVerifierForTest(async () => ({
+    sub: 'google-sub-local',
+    email: 'local@gmail.com',
+    email_verified: true,
+    name: 'Local User',
+  }));
+  let updatedFields = null;
+  User.updateOne = async (_q, update) => {
+    updatedFields = update.$set;
+  };
+  const verifiedRes = await requestLocal(port, '/api/auth/verify-google', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${localToken}` },
+    body: { credential: 'fake-google-id-token-123456' },
+  });
+  assert.equal(verifiedRes.status, 200);
+  assert.equal(verifiedRes.body.verified, true);
+  assert.equal(verifiedRes.body.user.emailVerified, true);
+  assert.equal(updatedFields.emailVerified, true);
+  assert.equal(updatedFields.googleId, 'google-sub-local');
+});
+
+const { setEmailSenderForTest } = require('../src/services/emailService');
+
+test('Email verification flow: register/signup omits JWT, sends SHA-256 token link, login & requireAuth block unverified (except ADMIN_EMAIL), verify-email & resend work', async (t) => {
+  await Promise.all([authLimiter.resetKey('127.0.0.1'), authLimiter.resetKey('::ffff:127.0.0.1')]);
+  const app = createApp();
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const { port } = server.address();
+  t.after(() => server.close());
+
+  const origAdminEmail = process.env.ADMIN_EMAIL;
+  const origFindOne = User.findOne;
+  const origFindById = User.findById;
+  const origCreate = User.create;
+  const origUpdateOne = User.updateOne;
+  const origVaultCreate = ApplicantVault.create;
+  const origAppFind = Application.find;
+
+  t.after(() => {
+    setEmailSenderForTest(null);
+    if (origAdminEmail === undefined) delete process.env.ADMIN_EMAIL;
+    else process.env.ADMIN_EMAIL = origAdminEmail;
+    User.findOne = origFindOne;
+    User.findById = origFindById;
+    User.create = origCreate;
+    User.updateOne = origUpdateOne;
+    ApplicantVault.create = origVaultCreate;
+    Application.find = origAppFind;
+  });
+
+  const sentEmails = [];
+  setEmailSenderForTest(async (payload) => {
+    sentEmails.push(payload);
+    return { sent: true, provider: 'test' };
+  });
+
+  let createdDoc = null;
+  User.findOne = () => ({ select: () => ({ lean: async () => null }) });
+  User.create = async (doc) => {
+    createdDoc = { _id: '507f1f77bcf86cd799439041', ...doc };
+    return createdDoc;
+  };
+  ApplicantVault.create = async (doc) => doc;
+
+  // 1. Signup creates unverified user, hashes 32-byte token, sends /verify-email link, and omits JWT
+  const regRes = await requestLocal(port, '/api/auth/signup', {
+    method: 'POST',
+    body: {
+      name: 'New User',
+      email: 'verifyuser@gmail.com',
+      password: 'Password123!',
+      consentAccepted: true,
+    },
+  });
+  assert.equal(regRes.status, 201);
+  assert.equal(regRes.body.requiresVerification, true);
+  assert.equal(regRes.body.emailVerified, false);
+  assert.equal(regRes.body.token, undefined);
+  assert.equal(createdDoc.emailVerified, false);
+  assert.equal(createdDoc.authProvider, 'local');
+  assert.equal(sentEmails.length, 1);
+  const urlMatch = sentEmails[0].text.match(/\/verify-email\?token=([a-f0-9]+)/i);
+  assert.ok(urlMatch, 'Expected verification URL with hex token in email body');
+  const rawToken = urlMatch[1];
+  assert.equal(rawToken.length, 64);
+  const expectedHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+  assert.equal(createdDoc.verificationTokenHash, expectedHash);
+  assert.ok(createdDoc.verificationTokenExpires > new Date());
+
+  // 2. Unverified email/password login returns 403 EMAIL_NOT_VERIFIED
+  const pwHash = await bcrypt.hash('Password123!', 10);
+  User.findOne = () => ({
+    select: () => ({
+      lean: async () => ({
+        _id: '507f1f77bcf86cd799439041',
+        name: 'New User',
+        email: 'verifyuser@gmail.com',
+        password: pwHash,
+        authProvider: 'local',
+        emailVerified: false,
+        consentAccepted: true,
+      }),
+    }),
+  });
+  const unverifiedLogin = await requestLocal(port, '/api/auth/login', {
+    method: 'POST',
+    body: { email: 'verifyuser@gmail.com', password: 'Password123!' },
+  });
+  assert.equal(unverifiedLogin.status, 403);
+  assert.equal(unverifiedLogin.body.code, 'EMAIL_NOT_VERIFIED');
+
+  // 3. requireAuth blocks unverified user on protected routes with 403 EMAIL_NOT_VERIFIED, exempts ADMIN_EMAIL
+  process.env.ADMIN_EMAIL = 'adminowner@gmail.com';
+  const unverifiedJwt = signToken({ _id: '507f1f77bcf86cd799439041' });
+  const adminJwt = signToken({ _id: '507f1f77bcf86cd799439042' });
+  User.findById = (id) => ({
+    select: () => ({
+      lean: async () =>
+        String(id) === '507f1f77bcf86cd799439042'
+          ? { _id: id, email: 'adminowner@gmail.com', emailVerified: false }
+          : { _id: id, email: 'verifyuser@gmail.com', emailVerified: false },
+    }),
+  });
+  Application.find = () => ({
+    select: () => ({
+      sort: () => ({
+        skip: () => ({
+          limit: () => ({
+            lean: async () => [],
+          }),
+        }),
+      }),
+    }),
+  });
+
+  const blockedProtected = await requestLocal(port, '/api/applications', {
+    headers: { Authorization: `Bearer ${unverifiedJwt}` },
+  });
+  assert.equal(blockedProtected.status, 403);
+  assert.equal(blockedProtected.body.code, 'EMAIL_NOT_VERIFIED');
+
+  const allowedAdmin = await requestLocal(port, '/api/applications', {
+    headers: { Authorization: `Bearer ${adminJwt}` },
+  });
+  assert.equal(allowedAdmin.status, 200);
+
+  // 4. Invalid token fails /verify-email (400), valid token marks emailVerified: true and clears hash
+  User.findOne = (q) => ({
+    select: () => ({
+      lean: async () =>
+        q.verificationTokenHash === expectedHash
+          ? { _id: '507f1f77bcf86cd799439041', email: 'verifyuser@gmail.com', emailVerified: false }
+          : null,
+    }),
+  });
+  let verifyUpdate = null;
+  User.updateOne = async (_q, update) => {
+    verifyUpdate = update.$set;
+  };
+  const badVerify = await requestLocal(port, `/api/auth/verify-email?token=${'0'.repeat(64)}`);
+  assert.equal(badVerify.status, 400);
+
+  const okVerify = await requestLocal(port, `/api/auth/verify-email?token=${rawToken}`);
+  assert.equal(okVerify.status, 200);
+  assert.equal(okVerify.body.verified, true);
+  assert.equal(verifyUpdate.emailVerified, true);
+  assert.equal(verifyUpdate.verificationTokenHash, '');
+  assert.equal(verifyUpdate.verificationTokenExpires, null);
+
+  // 5. Resend verification rotates token & sends email
+  User.findOne = () => ({
+    select: () => ({
+      lean: async () => ({
+        _id: '507f1f77bcf86cd799439041',
+        name: 'New User',
+        email: 'verifyuser@gmail.com',
+        emailVerified: false,
+      }),
+    }),
+  });
+  let rotatedSet = null;
+  User.updateOne = async (_q, update) => {
+    rotatedSet = update.$set;
+  };
+  const resendRes = await requestLocal(port, '/api/auth/resend-verification', {
+    method: 'POST',
+    body: { email: 'verifyuser@gmail.com' },
+  });
+  assert.equal(resendRes.status, 200);
+  assert.equal(resendRes.body.sent, true);
+  assert.equal(sentEmails.length, 2);
+  assert.ok(rotatedSet.verificationTokenHash && rotatedSet.verificationTokenHash !== expectedHash);
 });

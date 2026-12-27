@@ -1,4 +1,5 @@
 const path = require('path');
+const tls = require('tls');
 require('dotenv').config({ path: path.resolve(__dirname, '.env') });
 const mongoose = require('mongoose');
 const { ENV, validateRequiredEnv } = require('./src/config/env');
@@ -13,10 +14,18 @@ const Notification = require('./src/models/Notification');
 
 async function start() {
   validateRequiredEnv();
+  // Pin TLS 1.2 on MongoDB socket to prevent Node v26 TLS 1.3 ML-KEM ClientHello timeouts on Atlas port 27017
+  const secureContext = tls.createSecureContext({
+    minVersion: 'TLSv1.2',
+    maxVersion: 'TLSv1.2',
+  });
   await mongoose.connect(ENV.MONGO_URI, {
     maxPoolSize: 10,
     minPoolSize: 2,
-    serverSelectionTimeoutMS: 5000,
+    serverSelectionTimeoutMS: 15000,
+    connectTimeoutMS: 15000,
+    family: 4,
+    secureContext,
   });
 
   // Ensure schema indexes are initialized once at startup and log any index issues once

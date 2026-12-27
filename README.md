@@ -51,6 +51,8 @@ VITE_API_URL=https://your-api-domain.com
 | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | No | Adzuna credentials for India (`in`) job search |
 | `OPENAI_API_KEY` | No | Optional LLM score blending |
 | `RESEND_API_KEY` / `SMTP_*` | No | Optional email notification delivery |
+| `GOOGLE_CLIENT_ID` | No | Optional Google OAuth Client ID for Sign in with Google & email verification |
+| `ADMIN_EMAIL` | No | Optional admin email unlocking read-only `/admin` aggregate analytics |
 
 ## Production Deployment
 

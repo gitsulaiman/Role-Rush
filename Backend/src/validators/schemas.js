@@ -192,6 +192,20 @@ const notificationReadSchema = z
   })
   .strict();
 
+const googleAuthSchema = z
+  .object({
+    credential: z.string().trim().min(10, 'Google credential token is required.').max(4096),
+    consentAccepted: z.boolean().optional().default(false),
+    consentVersion: z.string().trim().max(20).optional().default('v1.0'),
+  })
+  .strict();
+
+const resendVerificationSchema = z
+  .object({
+    email: strictEmailSchema,
+  })
+  .strict();
+
 const deleteAccountSchema = z
   .object({
     password: z.string().min(1).max(128).optional(),
@@ -205,6 +219,8 @@ const deleteAccountSchema = z
 module.exports = {
   registerSchema,
   loginSchema,
+  googleAuthSchema,
+  resendVerificationSchema,
   deleteAccountSchema,
   createApplicationSchema,
   updateApplicationSchema,

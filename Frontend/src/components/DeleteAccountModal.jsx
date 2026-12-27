@@ -2,36 +2,50 @@ import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
 
-export function DeleteAccountModal({ open, token, onClose, onAuthError, onAccountDeleted }) {
-  const [password, setPassword] = useState('');
+export function DeleteAccountModal({
+  open,
+  token,
+  requiresPassword = true,
+  onClose,
+  onAuthError,
+  onAccountDeleted,
+}) {
+  const [confirmInput, setConfirmInput] = useState('');
   const [error, setError] = useState('');
   const [deleting, setDeleting] = useState(false);
 
   if (!open) return null;
 
+  const isValidConfirm = requiresPassword ? Boolean(confirmInput.trim()) : confirmInput.trim() === 'DELETE';
+
   const handleClose = () => {
     if (deleting) return;
-    setPassword('');
+    setConfirmInput('');
     setError('');
     onClose?.();
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!password.trim()) {
-      setError('Please enter your current password to confirm.');
+    if (!isValidConfirm) {
+      setError(
+        requiresPassword
+          ? 'Please enter your current password to confirm.'
+          : 'Please type DELETE in all caps to confirm.'
+      );
       return;
     }
     setError('');
     setDeleting(true);
     try {
+      const body = requiresPassword ? { password: confirmInput } : { confirmation: 'DELETE' };
       const res = await apiRequest('/api/auth/account', {
         token,
         method: 'DELETE',
-        body: { password },
+        body,
         onAuthError,
       });
-      setPassword('');
+      setConfirmInput('');
       onClose?.();
       localStorage.removeItem('jt_token');
       onAccountDeleted?.(res.message || 'Your account and all data have been permanently deleted.');
@@ -70,16 +84,16 @@ export function DeleteAccountModal({ open, token, onClose, onAuthError, onAccoun
         </ul>
 
         <label className="block text-xs uppercase tracking-wider text-neutral-600 font-medium">
-          Enter your current password to confirm
+          {requiresPassword ? 'Enter your current password to confirm' : 'Type DELETE to confirm'}
           <input
-            type="password"
-            autoComplete="current-password"
-            value={password}
+            type={requiresPassword ? 'password' : 'text'}
+            autoComplete={requiresPassword ? 'current-password' : 'off'}
+            value={confirmInput}
             onChange={(e) => {
-              setPassword(e.target.value);
+              setConfirmInput(e.target.value);
               if (error) setError('');
             }}
-            placeholder="Current password"
+            placeholder={requiresPassword ? 'Current password' : 'DELETE'}
             required
             className="mt-1.5 w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-sm text-neutral-950 focus:outline-none focus:border-neutral-950"
           />
@@ -102,7 +116,7 @@ export function DeleteAccountModal({ open, token, onClose, onAuthError, onAccoun
           </button>
           <button
             type="submit"
-            disabled={deleting || !password.trim()}
+            disabled={deleting || !isValidConfirm}
             className="w-full sm:w-auto rounded-full bg-red-600 text-white px-5 py-2.5 text-xs font-medium inline-flex items-center justify-center gap-2 hover:bg-red-700 disabled:opacity-50 transition-colors"
           >
             {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}

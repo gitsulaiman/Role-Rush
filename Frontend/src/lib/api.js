@@ -69,9 +69,14 @@ export async function apiRequest(
     }
 
     const data = await res.json().catch(() => ({}));
+    if (res.status === 403 && data?.code === 'EMAIL_NOT_VERIFIED') {
+      invalidateApiCache();
+      if (onAuthError) onAuthError();
+    }
     if (!res.ok) {
-      const err = new Error(data.error || 'Could not save changes. Please check your inputs.');
+      const err = new Error(data.error || data.message || 'Could not save changes. Please check your inputs.');
       err.status = res.status;
+      err.code = data.code;
       throw err;
     }
 

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { SignIn } from '@/components/SignIn';
 import { Toast } from '@/components/Toast';
+import { VerifyEmail } from '@/components/VerifyEmail';
 import { invalidateApiCache } from '@/lib/api';
 
 const Tracker = lazy(() =>
@@ -12,8 +13,19 @@ const AUTH_API = `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem('jt_token'));
   const [user, setUser] = useState(null);
+  const [isVerifyRoute, setIsVerifyRoute] = useState(
+    () => typeof window !== 'undefined' && window.location.pathname === '/verify-email'
+  );
   const [globalToast, setGlobalToast] = useState(null);
   const toastTimerRef = useRef(null);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setIsVerifyRoute(window.location.pathname === '/verify-email');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const showGlobalToast = useCallback((type, message) => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -62,14 +74,31 @@ export default function App() {
   }, [token, user, logout]);
 
   const handleAuthed = (newToken, newUser) => {
+    if (typeof window !== 'undefined' && window.location.pathname === '/login') {
+      window.history.replaceState(null, '', '/');
+    }
+    setIsVerifyRoute(false);
     setToken(newToken);
     setUser(newUser);
   };
 
+  const handleVerifiedGoToLogin = useCallback(
+    (msg) => {
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', '/login');
+      }
+      setIsVerifyRoute(false);
+      if (msg) showGlobalToast('success', msg);
+    },
+    [showGlobalToast]
+  );
+
   return (
     <>
       <Toast toast={globalToast} onDismiss={() => setGlobalToast(null)} />
-      {!token ? (
+      {isVerifyRoute ? (
+        <VerifyEmail onGoToLogin={handleVerifiedGoToLogin} />
+      ) : !token ? (
         <SignIn onAuthed={handleAuthed} />
       ) : (
         <Suspense
@@ -82,6 +111,7 @@ export default function App() {
           <Tracker
             token={token}
             user={user}
+            onUserUpdated={setUser}
             onLogout={logout}
             onAuthError={logout}
             onAccountDeleted={handleAccountDeleted}

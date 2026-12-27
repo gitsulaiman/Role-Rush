@@ -28,6 +28,9 @@ const ENV = {
       .map((s) => s.trim())
       .filter(Boolean);
   },
+  get PRIMARY_FRONTEND_ORIGIN() {
+    return this.FRONTEND_ORIGINS[0] || 'http://localhost:5173';
+  },
   get ALLOWED_JOB_DOMAINS() {
     const raw = process.env.ALLOWED_JOB_DOMAINS || '';
     return raw
@@ -84,11 +87,17 @@ const ENV = {
   get SMTP_PASS() {
     return process.env.SMTP_PASS || '';
   },
+  get EMAIL_FROM() {
+    return process.env.EMAIL_FROM || process.env.MAIL_FROM || 'RoleRush <no-reply@rolerush.app>';
+  },
   get MAIL_FROM() {
-    return process.env.MAIL_FROM || 'Job Tracker <no-reply@jobtracker.local>';
+    return this.EMAIL_FROM;
   },
   get ADMIN_EMAIL() {
     return (process.env.ADMIN_EMAIL || '').toLowerCase().trim();
+  },
+  get GOOGLE_CLIENT_ID() {
+    return (process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || '').trim();
   },
 };
 

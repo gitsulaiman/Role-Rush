@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { LegalModal } from '@/components/LegalModal';
 import { DeleteAccountModal } from '@/components/DeleteAccountModal';
+import { GoogleAuthButton } from '@/components/GoogleAuthButton';
 import { apiRequest, apiUpload } from '@/lib/api';
 
 const INDIAN_CITIES = [
@@ -51,6 +52,8 @@ const isValidIndianPhone = (val) => {
 
 export function AutomationSettings({
   token,
+  user,
+  onUserUpdated,
   onAuthError,
   onDataUpdated,
   onNotify,
@@ -393,6 +396,21 @@ export function AutomationSettings({
       onOpenDeleteAccount();
     } else {
       setDeleteModalOpen(true);
+    }
+  };
+
+  const handleVerifyGoogleEmail = async (credential) => {
+    try {
+      const res = await apiRequest('/api/auth/verify-google', {
+        token,
+        method: 'POST',
+        body: { credential },
+        onAuthError,
+      });
+      if (res?.user) onUserUpdated?.(res.user);
+      notify('success', 'Your email has been verified with Google!');
+    } catch (err) {
+      notify('error', err.message || 'Could not verify your email with Google.');
     }
   };
 
@@ -1310,6 +1328,38 @@ export function AutomationSettings({
           </div>
         </div>
 
+        {/* Google Email Verification Status */}
+        <div className="rounded-xl border border-gray-200 bg-neutral-50 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-neutral-950">Email Verification</span>
+              {user?.emailVerified ? (
+                <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                  ✓ Verified{user?.authProvider === 'google' ? ' with Google' : ''}
+                </span>
+              ) : (
+                <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
+                  Not Verified
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-neutral-500 mt-1">
+              {user?.emailVerified
+                ? `Your account email (${user.email}) is verified.`
+                : 'Verify your RoleRush account email using Google Sign-In.'}
+            </p>
+          </div>
+          {!user?.emailVerified && (
+            <div className="w-full sm:w-auto sm:min-w-[230px]">
+              <GoogleAuthButton
+                label="Verify Email with Google"
+                onCredential={handleVerifyGoogleEmail}
+                onError={(msg) => notify('error', msg)}
+              />
+            </div>
+          )}
+        </div>
+
         <div className="flex flex-col sm:flex-row gap-3 pt-1">
           <button
             type="button"
@@ -1339,6 +1389,7 @@ export function AutomationSettings({
       <DeleteAccountModal
         open={deleteModalOpen}
         token={token}
+        requiresPassword={user?.hasPassword !== false}
         onClose={() => setDeleteModalOpen(false)}
         onAuthError={onAuthError}
         onAccountDeleted={onAccountDeleted}
